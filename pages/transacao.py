@@ -1,6 +1,18 @@
 import streamlit as st
 import pandas as pd
 from datetime import datetime
+from _services.DespesaService import DespesaService
+from _services.CategoriaService import CategoriaService
+from _services.TransacaoService import TransacaoService
+from models.TransacaoDTO import TransacaoCreate, TransacaoUpdate
+from requests import HTTPError, RequestException
+from pydantic import ValidationError
+from types import SimpleNamespace
+
+
+_despesaService = DespesaService()
+_categoriaService = CategoriaService()
+_transacaoService = TransacaoService()
 
 st.set_page_config(
     page_title="Despesas",
@@ -12,54 +24,11 @@ st.set_page_config(
 st.title("Transações")
 st.caption("Gerencie as transações financeiras. Adicione, edite ou exclua transações para organizar melhor suas finanças.")
 
-transacoesDF = pd.DataFrame(
-    [
-    {  
-        "id": 1,
-        "categoria": "Prestação de Serviço",
-        "despesa": None,
-        "descricao": "Prestação de serviço de consultoria financeira",
-        "valor": 230.00,
-        "dataTransacao": "15/04/2026",
-    },
-    {
-        "id": 2,
-        "categoria": "Alimentação",
-        "despesa": "Almoço",
-        "descricao": "Almoço no restaurante do Titio",
-        "valor": 30.00,
-        "dataTransacao": "15/04/2026",
-    },
-    {  
-        "id": 3,
-        "categoria": "Salário",
-        "despesa": None,
-        "descricao": None,
-        "valor": 6730.00,
-        "dataTransacao": "15/04/2026",
-    }
-    ]
-)
+categorias = [(x.id, x.Descricao) for x in _categoriaService.list()]
+despesas = [(x.id, x.Descricao) for x in _despesaService.list()]
 
-
-# edited = st.data_editor(
-#     transacoesDF.copy(),
-#     use_container_width=True,
-#     column_config={
-#         "selected": st.column_config.CheckboxColumn(
-#             "Selecionar",
-#             help="Marque para selecionar este item",
-#         ),
-#         "id": st.column_config.NumberColumn("ID", disabled=True),
-#         "categoria": st.column_config.TextColumn("Categoria", disabled=True),
-#         "despesa": st.column_config.TextColumn("Despesa", disabled=True),
-#         "descricao": st.column_config.TextColumn("Descrição", disabled=True),
-#         "valor": st.column_config.NumberColumn("Valor", disabled=True),
-#         "dataTransacao": st.column_config.TextColumn("Data da Transação", disabled=True),
-#     },
-#     disabled=["id", "categoria", "despesa", "descricao", "valor"],
-#     hide_index=True,
-# )
+rows = [x.model_dump() for x in _transacaoService.list()] # Acessar o método list() do serviço de despesas para obter os dados
+transacoesDF = pd.DataFrame(rows)
 
 edited = st.dataframe(
     transacoesDF,
@@ -68,12 +37,15 @@ edited = st.dataframe(
     selection_mode=["single-row"],
     column_config={
         "id": st.column_config.NumberColumn("ID", disabled=True),
-        "categoria": st.column_config.TextColumn("Categoria", disabled=True),
-        "despesa": st.column_config.TextColumn("Despesa", disabled=True),
-        "descricao": st.column_config.TextColumn("Descrição", disabled=True),
-        "valor": st.column_config.NumberColumn("Valor", disabled=True),
-        "dataTransacao": st.column_config.TextColumn("Data da Transação", disabled=True),
+        "IdCategoria": st.column_config.TextColumn("Categoria", disabled=True),
+        "IdDespesa": st.column_config.TextColumn("Despesa", disabled=True),
+        "Descricao": st.column_config.TextColumn("Descrição", disabled=True),
+        "Valor": st.column_config.NumberColumn("Valor", disabled=True),
+        "DataTransacao": st.column_config.TextColumn("Data da Transação", disabled=True),
+        "CategoriaDescricao": st.column_config.TextColumn("Categoria", disabled=True),
+        "DespesaDescricao": st.column_config.TextColumn("Despesa", disabled=True),
     },
+    column_order=["Descricao", "CategoriaDescricao", "DespesaDescricao", "Valor"], # Definir a ordem das colunas
     hide_index=True
 )
 
@@ -90,110 +62,109 @@ with col3:
 
 @st.dialog("Incluir Transação", width="small")
 def add_dialog():
+    isDespesa = st.toggle("É uma despesa?", value=False)
+    idCategoria = 0
+    idDespesa = 0
+
     with st.form("add_form", clear_on_submit=False):
-        # selecionar do banco de dados
-        categoria = [
-            (1, "Conta de Luz"),
-            (2, "Internet"),
-            (3, "Alimentação"),
-            (4, "Transporte"),
-            (5, "Lazer"),
-        ]
-
-        despesas = [
-             (1, "Conta de luz do apto 202"),
-            (2, "Internet do apto 202"),
-            (3, "Almoço no restaurante do Titio"),
-            (4, "Prestação de serviço de consultoria financeira"),
-            (5, "Salário"),
-        ]
-
-        opcoesCategoria = {descricao: id for id, descricao in categoria}
-
-        idCategoriaSelecionada = st.selectbox(
-            "Categoria",
-            options=list(opcoesCategoria.keys()))
-        idCategoria = opcoesCategoria.get(idCategoriaSelecionada, opcoesCategoria[list(opcoesCategoria.keys())[0]]) if idCategoriaSelecionada else opcoesCategoria[list(opcoesCategoria.keys())[0]]
-
+        opcoesCategoria = {descricao: id for id, descricao in categorias}
         opcoesDespesa = {descricao: id for id, descricao in despesas}
 
-        idDespesaSelecionada = st.selectbox(
-            "Despesa",
-            options=list(opcoesDespesa.keys()))
-        idDespesa = opcoesDespesa.get(idDespesaSelecionada, opcoesDespesa[list(opcoesDespesa.keys())[0]]) if idDespesaSelecionada else opcoesDespesa[list(opcoesDespesa.keys())[0]]
-
+        if not isDespesa:
+            idCategoriaSelecionada = st.selectbox(
+                "Categoria", 
+                options=list(opcoesCategoria.keys()))
+            idCategoria = opcoesCategoria.get(idCategoriaSelecionada, 0) if idCategoriaSelecionada else 0
+        else:
+            idDespesaSelecionada = st.selectbox(
+                "Despesa", 
+                options=list(opcoesDespesa.keys()))
+            idDespesa = opcoesDespesa.get(idDespesaSelecionada, 0) if idDespesaSelecionada else 0
 
         descricao = st.text_input("Descrição")
-        valor = st.number_input("Valor", min_value=0.01, value=0.01, step=0.01)
-
+        valor = st.number_input("Valor", min_value=0.01, value=float(0.01), step=0.01, format="%.2f")
 
         submitted = st.form_submit_button("Salvar", type="primary", use_container_width=True)
         if submitted:
             # incluir no banco de dados
-            data = {
-                "id": len(transacoesDF) + 1,
-                "idCategoria": idCategoria,
-                "idDespesa": idDespesa,
-                "descricao": descricao,
-                "valor": valor,
-            }   
-            st.write(data)
-            st.success("Transação adicionada com sucesso!")
+            transacao_inc = TransacaoCreate(IdCategoria=idCategoria or None, IdDespesa=idDespesa or None, Descricao=(descricao or ""), Valor=valor)
+            _, err = create_transacao(transacao_inc) # Chama a função de criação e captura o erro, se houver
+            if err:
+                st.toast({err}, icon="🚨")
+            else:
+                st.toast("Transação criada com sucesso!", icon="✅")
+                st.rerun()
 
 
 @st.dialog("Alterar Transação", width="small")
 def edit_dialog():
     if selecionados.empty:
         return
+    
+    isDespesa = st.toggle("É uma despesa?", value=False)
+    idCategoria = 0
+    idDespesa = 0
 
     with st.form("edit_form", clear_on_submit=False):
-        # selecionar do banco de dados
-        categoria = [
-            (1, "Conta de Luz"),
-            (2, "Internet"),
-            (3, "Alimentação"),
-            (4, "Transporte"),
-            (5, "Lazer"),
-        ]
 
-        despesas = [
-            (1, "Conta de luz do apto 202"),
-            (2, "Internet do apto 202"),
-            (3, "Almoço no restaurante do Titio"),
-            (4, "Prestação de serviço de consultoria financeira"),
-            (5, "Salário"),
-        ]
+        # selecionar categoria e despesa do banco de dados
+        idsCategoria = [id_ for id_, _ in categorias]
+        desc_map = dict(categorias)
 
-        opcoesCategoria = {descricao: id for id, descricao in categoria}
+        default_id_categoria = 0
 
-        idCategoriaSelecionada = st.selectbox(
-            "Categoria",
-            options=list(opcoesCategoria.keys()))
-        idCategoria = opcoesCategoria.get(idCategoriaSelecionada, opcoesCategoria[list(opcoesCategoria.keys())[0]]) if idCategoriaSelecionada else opcoesCategoria[list(opcoesCategoria.keys())[0]]
+        valor_categoria = selecionados.iloc[0]["IdCategoria"]
 
-        opcoesDespesa = {descricao: id for id, descricao in despesas}
+        if pd.notna(valor_categoria):
+            default_id_categoria = int(valor_categoria)
 
-        idDespesaSelecionada = st.selectbox(
-            "Despesa",
-            options=list(opcoesDespesa.keys()))
-        idDespesa = opcoesDespesa.get(idDespesaSelecionada, opcoesDespesa[list(opcoesDespesa.keys())[0]]) if idDespesaSelecionada else opcoesDespesa[list(opcoesDespesa.keys())[0]]
+        index_default_categoria = idsCategoria.index(default_id_categoria) if default_id_categoria in idsCategoria else 0
+
+        if not isDespesa:
+            idCategoriaSelecionada = st.selectbox(
+                "Categoria", 
+                options=idsCategoria, 
+                index=index_default_categoria, 
+                format_func=lambda id_: desc_map[id_]
+            )
+            idCategoria = int(idCategoriaSelecionada) if idCategoriaSelecionada else idsCategoria[0]
+
+        # selecionar despesa do banco de dados
+        idsDespesa = [id_ for id_, _ in despesas]
+        desc_map = dict(despesas)
+
+        default_id_despesa = 0
+
+        valor_despesa = selecionados.iloc[0]["IdDespesa"]
+
+        if pd.notna(valor_despesa):
+            default_id_despesa = int(valor_despesa)
+
+        index_default_despesa = idsDespesa.index(default_id_despesa) if default_id_despesa in idsDespesa else 0
+
+        if isDespesa:
+            idDespesaSelecionada = st.selectbox(
+                "Despesa", 
+                options=idsDespesa, 
+                index=index_default_despesa, 
+                format_func=lambda id_: desc_map[id_]
+            )
+            idDespesa = int(idDespesaSelecionada) if idDespesaSelecionada else idsDespesa[0]
 
         id = selecionados.iloc[0]["id"]
-        descricao = st.text_input("Descrição")
-        valor = st.number_input("Valor", min_value=0.01, value=0.01, step=0.01)
+        descricao = st.text_input("Descrição", value=selecionados.iloc[0]["Descricao"])
+        valor = st.number_input("Valor", min_value=float(0.01), value=float(selecionados.iloc[0]["Valor"]), step=float(0.01), format="%.2f")
 
         submitted = st.form_submit_button("Salvar", type="primary", use_container_width=True)
         
         if submitted:
-            data = {
-                "id": id,
-                "idCategoria": idCategoria,
-                "idDespesa": idDespesa,
-                "descricao": descricao,
-                "valor": valor,
-            }   
-            st.write(data)
-            st.success("Transação alterada com sucesso!")
+            transacao_upd = TransacaoUpdate(id=id, IdCategoria=idCategoria or None, IdDespesa=idDespesa or None, Descricao=(descricao or ""), Valor=valor)
+            _, err = update_transacao(transacao_upd) # Chama a função de atualização e captura o erro, se houver
+            if err:
+                st.toast({err}, icon="🚨")
+            else:
+                st.toast("Transação atualizada com sucesso!", icon="✅")
+                st.rerun()
 
 @st.dialog("Excluir Transação", width="small")
 def del_dialog():
@@ -201,7 +172,12 @@ def del_dialog():
     col1, col2 = st.columns(2)
     with col1:
         if st.button("Sim", use_container_width=True, type="primary"):
-            st.write(int(selecionados["id"].iloc[0]))
+            _, err = delete_transacao(int(selecionados["id"].iloc[0])) # Chama a função de exclusão e captura o erro, se houver
+            if err:
+                st.toast({err}, icon="🚨")
+            else:
+                st.toast("Transação excluída com sucesso!", icon="✅")
+                st.rerun()
     with col2:
         if st.button("Não", use_container_width=True):
             st.rerun()
@@ -215,3 +191,76 @@ if edit_clicked:
 
 if delete_clicked:
     del_dialog()
+
+
+def create_transacao(transacao: TransacaoCreate):
+    try:
+        result = _transacaoService.create(transacao)
+        return result, None
+    except HTTPError as e:
+        response = getattr(e, "response", None)
+        status_code = getattr(response, "status_code", None)
+        if response is not None:
+            try:
+                mensagem_erro = SimpleNamespace(**(response.json() or {})).detail
+                detail_error = getattr(mensagem_erro, "detail", response.text)
+            except ValueError:
+                detail_error = getattr(response, "text", str(response))
+            return None, f"Erro HTTP {status_code}: {detail_error}"
+        return None, f"Erro HTTP: {str(e)}"
+    except RequestException as e:
+        return None, f"Erro de requisição: {str(e)}"
+    except ValidationError as e:
+        return None, f"Erro de validação dos dadso: {str(e)}"
+    except ValueError as e:
+        return None, f"Erro de valor: {str(e)}"
+    except Exception as e:
+        return None, f"Erro inesperado: {str(e)}"
+
+def update_transacao(transacao: TransacaoUpdate):
+    try:
+        result = _transacaoService.update(transacao)
+        return result, None
+    except HTTPError as e:
+        response = getattr(e, "response", None)
+        status_code = getattr(response, "status_code", None)
+        if response is not None:
+            try:
+                mensagem_erro = SimpleNamespace(**(response.json() or {})).detail
+                detail_error = getattr(mensagem_erro, "detail", response.text)
+            except ValueError:
+                detail_error = getattr(response, "text", str(response))
+            return None, f"Erro HTTP {status_code}: {detail_error}"
+        return None, f"Erro HTTP: {str(e)}"
+    except RequestException as e:
+        return None, f"Erro de requisição: {str(e)}"
+    except ValidationError as e:
+        return None, f"Erro de validação dos dadso: {str(e)}"
+    except ValueError as e:
+        return None, f"Erro de valor: {str(e)}"
+    except Exception as e:
+        return None, f"Erro inesperado: {str(e)}"
+
+def delete_transacao(id: int):
+    try:
+        result = _transacaoService.delete(id)
+        return result, None
+    except HTTPError as e:
+        response = getattr(e, "response", None)
+        status_code = getattr(response, "status_code", None)
+        if response is not None:
+            try:
+                mensagem_erro = SimpleNamespace(**(response.json() or {})).detail
+                detail_error = getattr(mensagem_erro, "detail", response.text)
+            except ValueError:
+                detail_error = getattr(response, "text", str(response))
+            return None, f"Erro HTTP {status_code}: {detail_error}"
+        return None, f"Erro HTTP: {str(e)}"
+    except RequestException as e:
+        return None, f"Erro de requisição: {str(e)}"
+    except ValidationError as e:
+        return None, f"Erro de validação dos dadso: {str(e)}"
+    except ValueError as e:
+        return None, f"Erro de valor: {str(e)}"
+    except Exception as e:
+        return None, f"Erro inesperado: {str(e)}"    
