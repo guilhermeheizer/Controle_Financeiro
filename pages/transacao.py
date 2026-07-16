@@ -8,7 +8,19 @@ from models.TransacaoDTO import TransacaoCreate, TransacaoUpdate
 from requests import HTTPError, RequestException
 from pydantic import ValidationError
 from types import SimpleNamespace
+from guards.auth_guard import auth_guard
+import requests
+from pydantic import ValidationError
+from helpers.errorHelper import message_error
 
+auth_guard()
+
+# Este trecho de código tem o objetivo de mostrar, por exemplo, a mensagem na inclusão "message": "Transação incluída com sucesso".
+# porque ao realizar a inclusão com sucesso, colocar a mensagem em session_state e executar o comando "st.rerun()". 
+# Este comando recarrega a página e como a variável "toast" esta carregar, então vai aparecer no canto superior direito a mensagem
+toast = st.session_state.pop("toast", None)
+if toast:
+    st.toast(toast["message"], icon=toast["icon"])
 
 _despesaService = DespesaService()
 _categoriaService = CategoriaService()
@@ -24,10 +36,24 @@ st.set_page_config(
 st.title("Transações")
 st.caption("Gerencie as transações financeiras. Adicione, edite ou exclua transações para organizar melhor suas finanças.")
 
-categorias = [(x.id, x.Descricao) for x in _categoriaService.list()]
-despesas = [(x.id, x.Descricao) for x in _despesaService.list()]
+# Instanciando as variaveis numa lista vazia porque se não fizer isto as variaveis não são reconehecidas 
+categorias = []
+despesas = []
+rows = []
 
-rows = [x.model_dump() for x in _transacaoService.list()] # Acessar o método list() do serviço de despesas para obter os dados
+try:
+    categorias = [(x.id, x.Descricao) for x in _categoriaService.list()]
+    despesas = [(x.id, x.Descricao) for x in _despesaService.list()]
+    rows = [x.model_dump() for x in _transacaoService.list()] # Acessar o método list() do serviço de despesas para obter os dados
+except ValidationError as e: # Erro da validação da models em usuarioDTO.py
+    for err in e.errors():
+        st.error(err["msg"])
+except requests.exceptions.HTTPError as e: # Se ocorrer erro no login da API
+    msg = message_error(e)
+    st.error(msg)
+except Exception as e:
+    st.error(f"Ocorreu um erro inesperado: {str(e)}")
+
 transacoesDF = pd.DataFrame(rows)
 
 edited = st.dataframe(
@@ -86,14 +112,26 @@ def add_dialog():
 
         submitted = st.form_submit_button("Salvar", type="primary", use_container_width=True)
         if submitted:
-            # incluir no banco de dados
-            transacao_inc = TransacaoCreate(IdCategoria=idCategoria or None, IdDespesa=idDespesa or None, Descricao=(descricao or ""), Valor=valor)
-            _, err = create_transacao(transacao_inc) # Chama a função de criação e captura o erro, se houver
-            if err:
-                st.toast({err}, icon="🚨")
-            else:
-                st.toast("Transação criada com sucesso!", icon="✅")
+            try:
+                # incluir no banco de dados
+                transacao_inc = TransacaoCreate(IdCategoria=idCategoria if idCategoria != 0 else None, IdDespesa=idDespesa if idDespesa != 0 else None, Descricao=(descricao or ""), Valor=valor)
+                create_transacao(transacao_inc) # Chama a função de criação e captura o erro, se houver
+                st.session_state["toast"] = {
+                    "message": "Despesa incluída com sucesso",
+                    "icon": "✅"
+                }
                 st.rerun()
+            except ValidationError as e: # Erro da validação da models em usuarioDTO.py
+                for err in e.errors():
+                    st.toast(err["msg"], icon="🚨")
+                st.stop()
+            except requests.exceptions.HTTPError as e: # Se ocorrer erro no login da API
+                msg = message_error(e)
+                st.toast(msg, icon="🚨")
+                st.stop()
+            except Exception as e:
+                st.toast(f"Ocorreu um erro inesperado: {str(e)}", icon="🚨")
+                st.stop()
 
 
 @st.dialog("Alterar Transação", width="small")
@@ -158,13 +196,25 @@ def edit_dialog():
         submitted = st.form_submit_button("Salvar", type="primary", use_container_width=True)
         
         if submitted:
-            transacao_upd = TransacaoUpdate(id=id, IdCategoria=idCategoria or None, IdDespesa=idDespesa or None, Descricao=(descricao or ""), Valor=valor)
-            _, err = update_transacao(transacao_upd) # Chama a função de atualização e captura o erro, se houver
-            if err:
-                st.toast({err}, icon="🚨")
-            else:
-                st.toast("Transação atualizada com sucesso!", icon="✅")
+            try:
+                transacao_upd = TransacaoUpdate(id=id, IdCategoria=idCategoria if idCategoria != 0 else None, IdDespesa=idDespesa if idDespesa != 0 else None, Descricao=(descricao or ""), Valor=valor)
+                update_transacao(transacao_upd) # Chama a função de atualização e captura o erro, se houver
+                st.session_state["toast"] = {
+                    "message": "Transação alterada com sucesso",
+                    "icon": "✅"
+                }
                 st.rerun()
+            except ValidationError as e: # Erro da validação da models em usuarioDTO.py
+                for err in e.errors():
+                    st.toast(err["msg"], icon="🚨")
+                st.stop()
+            except requests.exceptions.HTTPError as e: # Se ocorrer erro no login da API
+                msg = message_error(e)
+                st.toast(msg, icon="🚨")
+                st.stop()
+            except Exception as e:
+                st.toast(f"Ocorreu um erro inesperado: {str(e)}", icon="🚨")
+                st.stop()
 
 @st.dialog("Excluir Transação", width="small")
 def del_dialog():
@@ -172,12 +222,24 @@ def del_dialog():
     col1, col2 = st.columns(2)
     with col1:
         if st.button("Sim", use_container_width=True, type="primary"):
-            _, err = delete_transacao(int(selecionados["id"].iloc[0])) # Chama a função de exclusão e captura o erro, se houver
-            if err:
-                st.toast({err}, icon="🚨")
-            else:
-                st.toast("Transação excluída com sucesso!", icon="✅")
+            try:
+                delete_transacao(int(selecionados["id"].iloc[0])) # Chama a função de exclusão e captura o erro, se houver
+                st.session_state["toast"] = {
+                    "message": "Transação excluída com sucesso",
+                    "icon": "✅"
+                }
                 st.rerun()
+            except ValidationError as e: # Erro da validação da models em usuarioDTO.py
+                for err in e.errors():
+                    st.toast(err["msg"], icon="🚨")
+                st.stop()
+            except requests.exceptions.HTTPError as e: # Se ocorrer erro no login da API
+                msg = message_error(e)
+                st.toast(msg, icon="🚨")
+                st.stop()
+            except Exception as e:
+                st.toast(f"Ocorreu um erro inesperado: {str(e)}", icon="🚨")
+                st.stop()
     with col2:
         if st.button("Não", use_container_width=True):
             st.rerun()
@@ -194,73 +256,13 @@ if delete_clicked:
 
 
 def create_transacao(transacao: TransacaoCreate):
-    try:
-        result = _transacaoService.create(transacao)
-        return result, None
-    except HTTPError as e:
-        response = getattr(e, "response", None)
-        status_code = getattr(response, "status_code", None)
-        if response is not None:
-            try:
-                mensagem_erro = SimpleNamespace(**(response.json() or {})).detail
-                detail_error = getattr(mensagem_erro, "detail", response.text)
-            except ValueError:
-                detail_error = getattr(response, "text", str(response))
-            return None, f"Erro HTTP {status_code}: {detail_error}"
-        return None, f"Erro HTTP: {str(e)}"
-    except RequestException as e:
-        return None, f"Erro de requisição: {str(e)}"
-    except ValidationError as e:
-        return None, f"Erro de validação dos dadso: {str(e)}"
-    except ValueError as e:
-        return None, f"Erro de valor: {str(e)}"
-    except Exception as e:
-        return None, f"Erro inesperado: {str(e)}"
+    result = _transacaoService.create(transacao)
+    return result
 
 def update_transacao(transacao: TransacaoUpdate):
-    try:
-        result = _transacaoService.update(transacao)
-        return result, None
-    except HTTPError as e:
-        response = getattr(e, "response", None)
-        status_code = getattr(response, "status_code", None)
-        if response is not None:
-            try:
-                mensagem_erro = SimpleNamespace(**(response.json() or {})).detail
-                detail_error = getattr(mensagem_erro, "detail", response.text)
-            except ValueError:
-                detail_error = getattr(response, "text", str(response))
-            return None, f"Erro HTTP {status_code}: {detail_error}"
-        return None, f"Erro HTTP: {str(e)}"
-    except RequestException as e:
-        return None, f"Erro de requisição: {str(e)}"
-    except ValidationError as e:
-        return None, f"Erro de validação dos dadso: {str(e)}"
-    except ValueError as e:
-        return None, f"Erro de valor: {str(e)}"
-    except Exception as e:
-        return None, f"Erro inesperado: {str(e)}"
+    result = _transacaoService.update(transacao)
+    return result
 
 def delete_transacao(id: int):
-    try:
-        result = _transacaoService.delete(id)
-        return result, None
-    except HTTPError as e:
-        response = getattr(e, "response", None)
-        status_code = getattr(response, "status_code", None)
-        if response is not None:
-            try:
-                mensagem_erro = SimpleNamespace(**(response.json() or {})).detail
-                detail_error = getattr(mensagem_erro, "detail", response.text)
-            except ValueError:
-                detail_error = getattr(response, "text", str(response))
-            return None, f"Erro HTTP {status_code}: {detail_error}"
-        return None, f"Erro HTTP: {str(e)}"
-    except RequestException as e:
-        return None, f"Erro de requisição: {str(e)}"
-    except ValidationError as e:
-        return None, f"Erro de validação dos dadso: {str(e)}"
-    except ValueError as e:
-        return None, f"Erro de valor: {str(e)}"
-    except Exception as e:
-        return None, f"Erro inesperado: {str(e)}"    
+    result = _transacaoService.delete(id)
+    return result  

@@ -7,7 +7,19 @@ from models.DespesaDTO import DespesaCreate, DespesaUpdate
 from requests import HTTPError, RequestException
 from pydantic import ValidationError
 from types import SimpleNamespace
+from guards.auth_guard import auth_guard
+import requests
+from pydantic import ValidationError
+from helpers.errorHelper import message_error
 
+auth_guard()
+
+# Este trecho de código tem o objetivo de mostrar, por exemplo, a mensagem na inclusão "message": "Transação incluída com sucesso".
+# porque ao realizar a inclusão com sucesso, colocar a mensagem em session_state e executar o comando "st.rerun()". 
+# Este comando recarrega a página e como a variável "toast" esta carregar, então vai aparecer no canto superior direito a mensagem
+toast = st.session_state.pop("toast", None)
+if toast:
+    st.toast(toast["message"], icon=toast["icon"])
 
 _despesaService = DespesaService()
 _categoriaService = CategoriaService()
@@ -22,16 +34,24 @@ st.set_page_config(
 st.title("Despesas Mensais")
 st.caption("Gerencie as despesas de suas transações financeiras. Adicione, edite ou exclua despesas para organizar melhor suas finanças.")
 
-categorias = [(x.id, x.Descricao) for x in _categoriaService.list()]
+categorias = []
+rows = []
 
-rows = [x.model_dump() for x in _despesaService.list()] # Acessar o método list() do serviço de despesas para obter os dados
+despesaDeHoje = st.toggle("Despesas de hoje", value=False)
+
+try:
+    categorias = [(x.id, x.Descricao) for x in _categoriaService.list(2)] # Passando paramentro de categoria de saidas = 2
+    rows = [x.model_dump() for x in _despesaService.list(despesaDeHoje)] # Acessar o método list() do serviço de despesas para obter os dados
+except ValidationError as e: # Erro da validação da models em usuarioDTO.py
+    for err in e.errors():
+        st.error(err["msg"])
+except requests.exceptions.HTTPError as e: # Se ocorrer erro no login da API
+    msg = message_error(e)
+    st.error(msg)
+except Exception as e:
+    st.error(f"Ocorreu um erro inesperado: {str(e)}")
 
 despesasDF = pd.DataFrame(rows)
-
-filtrar = st.toggle("Despesas de hoje", value=False)
-
-if filtrar:
-    despesasDF = despesasDF[despesasDF["diaCobranca"] == datetime.now().day]
 
 edited = st.dataframe(
     despesasDF,
@@ -78,13 +98,25 @@ def add_dialog():
         submitted = st.form_submit_button("Salvar", type="primary", use_container_width=True)
         if submitted:
             # incluir no banco de dados
-            cc = DespesaCreate(IdCategoria=idCategoria, Descricao=(descricao or ""), DiaCobranca=diaCobranca, Valor=valor)
-            _, err = create_despesa(cc) # Chama a função de criação e captura o erro, se houver
-            if err:
-                st.toast({err}, icon="🚨")
-            else:
-                st.toast("Despesa criada com sucesso!", icon="✅")
+            try:
+                cc = DespesaCreate(IdCategoria=idCategoria, Descricao=(descricao or ""), DiaCobranca=diaCobranca, Valor=valor)
+                create_despesa(cc) # Chama a função de criação e captura o erro, se houver
+                st.session_state["toast"] = {
+                    "message": "Despesa incluída com sucesso",
+                    "icon": "✅"
+                }
                 st.rerun()
+            except ValidationError as e: # Erro da validação da models em usuarioDTO.py
+                for err in e.errors():
+                    st.toast(err["msg"], icon="🚨")
+                st.stop()
+            except requests.exceptions.HTTPError as e: # Se ocorrer erro no login da API
+                msg = message_error(e)
+                st.toast(msg, icon="🚨")
+                st.stop()
+            except Exception as e:
+                st.toast(f"Ocorreu um erro inesperado: {str(e)}", icon="🚨")
+                st.stop()
 
 
 @st.dialog("Alterar Desepesa", width="small")
@@ -115,13 +147,25 @@ def edit_dialog():
         submitted = st.form_submit_button("Salvar", type="primary", use_container_width=True)
         
         if submitted:
-            cc = DespesaUpdate(id=id, IdCategoria=idCategoria, Descricao=(descricao or ""), DiaCobranca=diaCobranca, Valor=valor)
-            _, err = update_despesa(cc) # Chama a função de criação e captura o erro, se houver
-            if err:
-                st.toast({err}, icon="🚨")
-            else:
-                st.toast("Despesa alterada com sucesso!", icon="✅")
+            try:
+                cc = DespesaUpdate(id=id, IdCategoria=idCategoria, Descricao=(descricao or ""), DiaCobranca=diaCobranca, Valor=valor)
+                update_despesa(cc) # Chama a função de criação e captura o erro, se houver
+                st.session_state["toast"] = {
+                    "message": "Despesa alterada com sucesso",
+                    "icon": "✅"
+                }
                 st.rerun()
+            except ValidationError as e: # Erro da validação da models em usuarioDTO.py
+                for err in e.errors():
+                    st.toast(err["msg"], icon="🚨")
+                st.stop()
+            except requests.exceptions.HTTPError as e: # Se ocorrer erro no login da API
+                msg = message_error(e)
+                st.toast(msg, icon="🚨")
+                st.stop()
+            except Exception as e:
+                st.toast(f"Ocorreu um erro inesperado: {str(e)}", icon="🚨")
+                st.stop()
 
 @st.dialog("Excluir Desepesa", width="small")
 def del_dialog():
@@ -129,12 +173,24 @@ def del_dialog():
     col1, col2 = st.columns(2)
     with col1:
         if st.button("Sim", use_container_width=True, type="primary"):
-            _, err = delete_despesa(int(selecionados["id"].iloc[0])) # Chama a função de exclusão e captura o erro, se houver
-            if err:
-                st.toast({err}, icon="🚨")
-            else:
-                st.toast("Despesa excluída com sucesso!", icon="✅")
+            try:
+                delete_despesa(int(selecionados["id"].iloc[0])) # Chama a função de exclusão e captura o erro, se houver
+                st.session_state["toast"] = {
+                    "message": "Despesa excluída com sucesso",
+                    "icon": "✅"
+                }
                 st.rerun()
+            except ValidationError as e: # Erro da validação da models em usuarioDTO.py
+                for err in e.errors():
+                    st.toast(err["msg"], icon="🚨")
+                st.stop()
+            except requests.exceptions.HTTPError as e: # Se ocorrer erro no login da API
+                msg = message_error(e)
+                st.toast(msg, icon="🚨")
+                st.stop()
+            except Exception as e:
+                st.toast(f"Ocorreu um erro inesperado: {str(e)}", icon="🚨")
+                st.stop()
     with col2:
         if st.button("Não", use_container_width=True):
             st.rerun()
@@ -151,73 +207,13 @@ if delete_clicked:
 
 
 def create_despesa(despesa: DespesaCreate):
-    try:
-        result = _despesaService.create(despesa)
-        return result, None
-    except HTTPError as e:
-        response = getattr(e, "response", None)
-        status_code = getattr(response, "status_code", None)
-        if response is not None:
-            try:
-                mensagem_erro = SimpleNamespace(**(response.json() or {})).detail
-                detail_error = getattr(mensagem_erro, "detail", response.text)
-            except ValueError:
-                detail_error = getattr(response, "text", str(response))
-            return None, f"Erro HTTP {status_code}: {detail_error}"
-        return None, f"Erro HTTP: {str(e)}"
-    except RequestException as e:
-        return None, f"Erro de requisição: {str(e)}"
-    except ValidationError as e:
-        return None, f"Erro de validação dos dadso: {str(e)}"
-    except ValueError as e:
-        return None, f"Erro de valor: {str(e)}"
-    except Exception as e:
-        return None, f"Erro inesperado: {str(e)}"
+    result = _despesaService.create(despesa)
+    return result
 
 def update_despesa(despesa: DespesaUpdate):
-    try:
-        result = _despesaService.update(despesa)
-        return result, None
-    except HTTPError as e:
-        response = getattr(e, "response", None)
-        status_code = getattr(response, "status_code", None)
-        if response is not None:
-            try:
-                mensagem_erro = SimpleNamespace(**(response.json() or {})).detail
-                detail_error = getattr(mensagem_erro, "detail", response.text)
-            except ValueError:
-                detail_error = getattr(response, "text", str(response))
-            return None, f"Erro HTTP {status_code}: {detail_error}"
-        return None, f"Erro HTTP: {str(e)}"
-    except RequestException as e:
-        return None, f"Erro de requisição: {str(e)}"
-    except ValidationError as e:
-        return None, f"Erro de validação dos dadso: {str(e)}"
-    except ValueError as e:
-        return None, f"Erro de valor: {str(e)}"
-    except Exception as e:
-        return None, f"Erro inesperado: {str(e)}"
+    result = _despesaService.update(despesa)
+    return result
 
 def delete_despesa(id: int):
-    try:
-        result = _despesaService.delete(id)
-        return result, None
-    except HTTPError as e:
-        response = getattr(e, "response", None)
-        status_code = getattr(response, "status_code", None)
-        if response is not None:
-            try:
-                mensagem_erro = SimpleNamespace(**(response.json() or {})).detail
-                detail_error = getattr(mensagem_erro, "detail", response.text)
-            except ValueError:
-                detail_error = getattr(response, "text", str(response))
-            return None, f"Erro HTTP {status_code}: {detail_error}"
-        return None, f"Erro HTTP: {str(e)}"
-    except RequestException as e:
-        return None, f"Erro de requisição: {str(e)}"
-    except ValidationError as e:
-        return None, f"Erro de validação dos dadso: {str(e)}"
-    except ValueError as e:
-        return None, f"Erro de valor: {str(e)}"
-    except Exception as e:
-        return None, f"Erro inesperado: {str(e)}"    
+    result = _despesaService.delete(id)
+    return result   

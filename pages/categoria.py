@@ -6,7 +6,19 @@ from models.CategoriaDTO import CategoriaCreate, CategoriaUpdate
 from requests import HTTPError, RequestException
 from pydantic import ValidationError
 from types import SimpleNamespace
+from guards.auth_guard import auth_guard
+import requests
+from pydantic import ValidationError
+from helpers.errorHelper import message_error
 
+auth_guard()
+
+# Este trecho de código tem o objetivo de mostrar, por exemplo, a mensagem na inclusão "message": "Transação incluída com sucesso".
+# porque ao realizar a inclusão com sucesso, colocar a mensagem em session_state e executar o comando "st.rerun()". 
+# Este comando recarrega a página e como a variável "toast" esta carregar, então vai aparecer no canto superior direito a mensagem
+toast = st.session_state.pop("toast", None)
+if toast:
+    st.toast(toast["message"], icon=toast["icon"])
 
 st.set_page_config(
     page_title="Categorias",
@@ -21,9 +33,20 @@ st.caption("Gerencie as categorias de suas transações financeiras. Adicione, e
 _categoriaService = CategoriaService()
 _tipoCategoriaService = TipoCategoriaService()
 
-tiposcategoria = [(x.id, x.Descricao) for x in _tipoCategoriaService.list()]
+tiposcategoria = []
+rows = []
 
-rows = [x.model_dump() for x in _categoriaService.list()]
+try:
+    tiposcategoria = [(x.id, x.Descricao) for x in _tipoCategoriaService.list()]
+    rows = [x.model_dump() for x in _categoriaService.list()]
+except ValidationError as e: # Erro da validação da models em usuarioDTO.py
+    for err in e.errors():
+        st.error(err["msg"])
+except requests.exceptions.HTTPError as e: # Se ocorrer erro no login da API
+    msg = message_error(e)
+    st.error(msg)
+except Exception as e:
+    st.error(f"Ocorreu um erro inesperado: {str(e)}")
 
 categoriasDF = pd.DataFrame(rows)
 
@@ -54,26 +77,35 @@ with col3:
 @st.dialog("Incluir Categoria", width="small")
 def add_dialog():
     with st.form("add_form", clear_on_submit=False):
-        # ids = [id_ for id_, _ in tiposcategoria]
-        # desc_map = dict(tiposcategoria)
-        
-        # default_id = int(selecionados.iloc[0]["idTipoCategoria"])
-        # index_default = ids.index(default_id) if default_id in ids else 0
+        # Selecionar do banco de dados
         opcoes = {descricao: id for id, descricao in tiposcategoria}
 
         idTipoCategoriaSelecionada = st.selectbox("Tipo de Categoria", options=list(opcoes.keys()))
-        idTipoCategoria = opcoes.get(idTipoCategoriaSelecionada, list(opcoes.values())[0]) if idTipoCategoriaSelecionada else list(opcoes.values())[0]
+        # idTipoCategoria = opcoes.get(idTipoCategoriaSelecionada, list(opcoes.values())[0]) if idTipoCategoriaSelecionada else list(opcoes.values())[0]
+        idTipoCategoria = opcoes[idTipoCategoriaSelecionada]
 
         descricao = st.text_input("Descrição")
         submitted = st.form_submit_button("Salvar", type="primary", use_container_width=True)
-        if submitted:      
-            cc = CategoriaCreate(IdTipoCategoria=idTipoCategoria, Descricao=(descricao or ""))
-            _, err = create_categoria(cc) # Chama a função de criação e captura o erro, se houver
-            if err:
-                st.toast({err}, icon="🚨")
-            else:
-                st.toast("Categoria criada com sucesso!", icon="✅")
+        if submitted:
+            try:     
+                cc = CategoriaCreate(IdTipoCategoria=idTipoCategoria, Descricao=(descricao or ""))
+                create_categoria(cc) # Chama a função de criação e captura o erro, se houver
+                st.session_state["toast"] = {
+                    "message": "Categoria incluída com sucesso",
+                    "icon": "✅"
+                }
                 st.rerun()
+            except ValidationError as e: # Erro da validação da models em usuarioDTO.py
+                for err in e.errors():
+                    st.toast(err["msg"], icon="🚨")
+                st.stop()
+            except requests.exceptions.HTTPError as e: # Se ocorrer erro no login da API
+                msg = message_error(e)
+                st.toast(msg, icon="🚨")
+                st.stop()
+            except Exception as e:
+                st.toast(f"Ocorreu um erro inesperado: {str(e)}", icon="🚨")
+                st.stop()
 
 
 @st.dialog("Alterar Categoria", width="small")
@@ -83,31 +115,51 @@ def edit_dialog():
 
     with st.form("edit_form", clear_on_submit=False):
 
-        opcoes = {descricao: id for id, descricao in tiposcategoria}
-        opcoes_key = list(opcoes.keys())
+        # Trecho do vídeo, caso dê algo errado substituir por este trecho de código
+        ids = [id_ for id_, _ in tiposcategoria]
+        desc_map = dict(tiposcategoria)
 
-        default_desc = selecionados.iloc[0]["TipoCategoriaDescricao"]
-        index_deault = opcoes_key.index(default_desc) if default_desc in opcoes_key else 0
+        default_id = int(selecionados.iloc[0]["IdTipoCategoria"])
+        index_default = ids.index(default_id) if default_id in ids else 0
 
-        idTipoCategoriaSelecionado = st.selectbox(
-            "Tipo de Categoria", 
-            options=opcoes_key, 
-            index=index_deault
-        )
-        idTipoCategoria = opcoes.get(idTipoCategoriaSelecionado, opcoes[opcoes_key[0]]) if idTipoCategoriaSelecionado else opcoes[opcoes_key[0]]
-        id = int(selecionados["id"].iloc[0])
+        idTipoCategoriaSelecionado = st.selectbox("Tipo da categoria", options=ids, index=index_default)
+        idTipoCategoria = int(idTipoCategoriaSelecionado) if idTipoCategoriaSelecionado is not None else ids[0]
+        id = int(selecionados.iloc[0]["id"])
+
+       #  Minha lógica
+        # opcoes = {descricao: id for id, descricao in tiposcategoria}
+        # opcoes_key = list(opcoes.keys())
+
+        # default_desc = selecionados.iloc[0]["TipoCategoriaDescricao"]
+        # index_deault = opcoes_key.index(default_desc) if default_desc in opcoes_key else 0
+
+        # idTipoCategoriaSelecionado = st.selectbox("Tipo de Categoria", options=opcoes_key, index=index_deault)
+        # idTipoCategoria = opcoes.get(idTipoCategoriaSelecionado, opcoes[opcoes_key[0]]) if idTipoCategoriaSelecionado else opcoes[opcoes_key[0]]
+        # id = int(selecionados["id"].iloc[0])
+
         descricao = st.text_input("Descrição", value=selecionados.iloc[0]["Descricao"])
-        
         submitted = st.form_submit_button("Salvar", type="primary", use_container_width=True)
         
         if submitted:
-            categoria_up = CategoriaUpdate(id=id, IdTipoCategoria=idTipoCategoria, Descricao=(descricao or "")) # Cria um objeto CategoriaUpdate com os dados do formulário
-            _, err = update_categoria(categoria_up) # Chama a função de atualização e captura o erro, se houver
-            if err:
-                st.toast({err}, icon="🚨")
-            else:
-                st.toast("Categoria atualizada com sucesso!", icon="✅")
+            try:
+                categoria_up = CategoriaUpdate(id=id, IdTipoCategoria=idTipoCategoria, Descricao=(descricao or "")) # Cria um objeto CategoriaUpdate com os dados do formulário
+                update_categoria(categoria_up) # Chama a função de atualização e captura o erro, se houver
+                st.session_state["toast"] = {
+                    "message": "Categoria alterada com sucesso",
+                    "icon": "✅"
+                }
                 st.rerun()
+            except ValidationError as e: # Erro da validação da models em usuarioDTO.py
+                for err in e.errors():
+                    st.toast(err["msg"], icon="🚨")
+                st.stop()
+            except requests.exceptions.HTTPError as e: # Se ocorrer erro no login da API
+                msg = message_error(e)
+                st.toast(msg, icon="🚨")
+                st.stop()
+            except Exception as e:
+                st.toast(f"Ocorreu um erro inesperado: {str(e)}", icon="🚨")
+                st.stop()
 
 @st.dialog("Excluir Categoria", width="small")
 def del_dialog():
@@ -115,12 +167,24 @@ def del_dialog():
     col1, col2 = st.columns(2)
     with col1:
         if st.button("Sim", use_container_width=True, type="primary"):
-            _, err = delete_categoria(int(selecionados["id"].iloc[0]))
-            if err:
-                st.toast({err}, icon="🚨")
-            else:
-                st.toast("Categoria excluída com sucesso!", icon="✅")
+            try:
+                delete_categoria(int(selecionados["id"].iloc[0]))
+                st.session_state["toast"] = {
+                    "message": "Categoria excluída com sucesso",
+                    "icon": "✅"
+                }
                 st.rerun()
+            except ValidationError as e: # Erro da validação da models em usuarioDTO.py
+                for err in e.errors():
+                    st.toast(err["msg"], icon="🚨")
+                st.stop()
+            except requests.exceptions.HTTPError as e: # Se ocorrer erro no login da API
+                msg = message_error(e)
+                st.toast(msg, icon="🚨")
+                st.stop()
+            except Exception as e:
+                st.toast(f"Ocorreu um erro inesperado: {str(e)}", icon="🚨")
+                st.stop()
     with col2:
         if st.button("Não", use_container_width=True):
             st.rerun()
@@ -137,73 +201,14 @@ if delete_clicked:
 
 
 def create_categoria(categoria: CategoriaCreate):
-    try:
-        result = _categoriaService.create(categoria)
-        return result, None
-    except HTTPError as e:
-        response = getattr(e, "response", None)
-        status_code = getattr(response, "status_code", None)
-        if response is not None:
-            try:
-                mensagem_erro = SimpleNamespace(**(response.json() or {})).detail
-                detail_error = getattr(mensagem_erro, "detail", response.text)
-            except ValueError:
-                detail_error = getattr(response, "text", str(response))
-            return None, f"Erro HTTP {status_code}: {detail_error}"
-        return None, f"Erro HTTP: {str(e)}"
-    except RequestException as e:
-        return None, f"Erro de requisição: {str(e)}"
-    except ValidationError as e:
-        return None, f"Erro de validação dos dadso: {str(e)}"
-    except ValueError as e:
-        return None, f"Erro de valor: {str(e)}"
-    except Exception as e:
-        return None, f"Erro inesperado: {str(e)}"
+    result = _categoriaService.create(categoria)
+    return result
 
 def update_categoria(categoria: CategoriaUpdate):
-    try:
-        result = _categoriaService.update(categoria)
-        return result, None
-    except HTTPError as e:
-        response = getattr(e, "response", None)
-        status_code = getattr(response, "status_code", None)
-        if response is not None:
-            try:
-                mensagem_erro = SimpleNamespace(**(response.json() or {})).detail
-                detail_error = getattr(mensagem_erro, "detail", response.text)
-            except ValueError:
-                detail_error = getattr(response, "text", str(response))
-            return None, f"Erro HTTP {status_code}: {detail_error}"
-        return None, f"Erro HTTP: {str(e)}"
-    except RequestException as e:
-        return None, f"Erro de requisição: {str(e)}"
-    except ValidationError as e:
-        return None, f"Erro de validação dos dadso: {str(e)}"
-    except ValueError as e:
-        return None, f"Erro de valor: {str(e)}"
-    except Exception as e:
-        return None, f"Erro inesperado: {str(e)}"
+    result = _categoriaService.update(categoria)
+    return result
 
 def delete_categoria(id: int):
-    try:
-        result = _categoriaService.delete(id)
-        return result, None
-    except HTTPError as e:
-        response = getattr(e, "response", None)
-        status_code = getattr(response, "status_code", None)
-        if response is not None:
-            try:
-                mensagem_erro = SimpleNamespace(**(response.json() or {})).detail
-                detail_error = getattr(mensagem_erro, "detail", response.text)
-            except ValueError:
-                detail_error = getattr(response, "text", str(response))
-            return None, f"Erro HTTP {status_code}: {detail_error}"
-        return None, f"Erro HTTP: {str(e)}"
-    except RequestException as e:
-        return None, f"Erro de requisição: {str(e)}"
-    except ValidationError as e:
-        return None, f"Erro de validação dos dadso: {str(e)}"
-    except ValueError as e:
-        return None, f"Erro de valor: {str(e)}"
-    except Exception as e:
-        return None, f"Erro inesperado: {str(e)}"        
+    result = _categoriaService.delete(id)
+    return result
+       
